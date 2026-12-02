@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "agy-paste-card": {
+      "command": "node",
+      "args": [
+        "server/paste_card_mcp.mjs"
+      ]
+    }
+  }
+}

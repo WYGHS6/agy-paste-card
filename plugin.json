@@ -1,0 +1,11 @@
+{
+  "name": "agy-paste-card",
+  "displayName": "长文本折叠 · Paste Card",
+  "version": "2.0.0",
+  "description": "独立的 Antigravity 长文本粘贴自动折叠扩展——粘贴超阈值文本自动折叠为引用胶囊，支持附言分离发送与亚克力全文预览，内置 CDP 自动注入守护，零依赖 theme-patch。",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "检查 agy-paste-card 长文本折叠注入状态",
+    "重新注入长文本折叠卡片扩展"
+  ]
+}
