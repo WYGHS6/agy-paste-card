@@ -1,0 +1,218 @@
+/* 长文本粘贴引用卡片栏 & 预览弹窗 */
+.ag-paste-chips-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 2px 4px 8px 4px;
+}
+
+.ag-paste-chip {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  border-radius: 10px;
+  border: 1px solid rgba(31, 30, 29, 0.12);
+  background: rgba(255, 255, 255, 0.55);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  overflow: hidden;
+  font-size: 12px !important;
+}
+
+:is(html[data-ag-theme-mode="dark"] body, body.dark, body.theme-dark) .ag-paste-chip {
+  border-color: rgba(255, 255, 255, 0.12);
+  background: rgba(34, 42, 54, 0.62);
+}
+
+.ag-paste-chip-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border: none;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  min-width: 0;
+  font-size: 12px !important;
+  line-height: 1.35 !important;
+}
+
+.ag-paste-chip-badge {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: 6px;
+  font-size: 11px !important;
+  font-weight: 600 !important;
+  background: rgba(96, 154, 248, 0.22);
+  color: #2d6cdf;
+}
+
+:is(html[data-ag-theme-mode="dark"] body, body.dark, body.theme-dark) .ag-paste-chip-badge {
+  background: rgba(96, 154, 248, 0.24);
+  color: #93c5fd;
+}
+
+.ag-paste-chip-preview {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 220px;
+  opacity: 0.78;
+}
+
+.ag-paste-chip-del {
+  border: none;
+  background: transparent;
+  color: inherit;
+  opacity: 0.55;
+  cursor: pointer;
+  padding: 4px 8px 4px 2px;
+  font-size: 14px !important;
+  line-height: 1 !important;
+}
+
+.ag-paste-chip-del:hover {
+  opacity: 1;
+}
+
+[data-ag-has-paste-chips="1"] [data-testid="send-button"],
+[data-ag-has-paste-chips="1"] button[aria-label*="发送"],
+[data-ag-has-paste-chips="1"] button[aria-label*="Send"] {
+  pointer-events: auto !important;
+  opacity: 1 !important;
+  cursor: pointer !important;
+}
+
+[data-ag-flushing="1"] {
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
+#ag-paste-preview-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483647;
+  background: rgba(6, 8, 12, 0.22);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+
+.ag-paste-modal-card {
+  width: min(720px, 92vw);
+  max-height: 78vh;
+  display: flex;
+  flex-direction: column;
+  border-radius: 18px;
+  background-color: rgba(255, 253, 249, 0.62);
+  background-image: linear-gradient(135deg, rgba(255, 255, 255, 0.42) 0%, rgba(255, 255, 255, 0.10) 55%, rgba(255, 255, 255, 0.22) 100%);
+  backdrop-filter: blur(28px) saturate(185%);
+  -webkit-backdrop-filter: blur(28px) saturate(185%);
+  border: 1px solid rgba(31, 30, 29, 0.10);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55), 0 24px 60px rgba(0, 0, 0, 0.28);
+  overflow: hidden;
+}
+
+:is(html[data-ag-theme-mode="dark"] body, body.dark, body.theme-dark) .ag-paste-modal-card {
+  background-color: rgba(18, 22, 29, 0.52);
+  background-image: linear-gradient(135deg, rgba(255, 255, 255, 0.09) 0%, rgba(255, 255, 255, 0.015) 55%, rgba(255, 255, 255, 0.04) 100%);
+  border-color: rgba(255, 255, 255, 0.12);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 24px 64px rgba(0, 0, 0, 0.55);
+  color: #e5e7eb;
+}
+
+.ag-paste-modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 16px;
+  border-bottom: 1px solid rgba(128, 128, 128, 0.16);
+}
+
+.ag-paste-modal-title {
+  font-size: 13px !important;
+  font-weight: 600 !important;
+}
+
+.ag-paste-modal-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.ag-paste-modal-btn {
+  padding: 4px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(128, 128, 128, 0.25);
+  background: transparent;
+  color: inherit;
+  font-size: 12px !important;
+  cursor: pointer;
+}
+
+.ag-paste-modal-btn:hover {
+  background: rgba(128, 128, 128, 0.14);
+}
+
+html body #ag-paste-preview-modal pre.ag-paste-modal-body,
+.ag-paste-modal-body {
+  margin: 0 !important;
+  padding: 14px 16px !important;
+  overflow: auto;
+  background: transparent !important;
+  background-color: transparent !important;
+  background-image: none !important;
+  border: none !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  font-size: 12.5px !important;
+  line-height: 1.55 !important;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* 对话历史气泡内的已折叠引用卡片与下方附言 */
+[data-ag-paste-src-hidden="1"] {
+  display: none !important;
+}
+
+.ag-sent-paste-view {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ag-sent-paste-card {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  padding: 5px 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(128, 128, 128, 0.22);
+  background: rgba(255, 255, 255, 0.28);
+  color: inherit;
+  cursor: pointer;
+  text-align: left;
+  font-size: 12px !important;
+  line-height: 1.35 !important;
+}
+
+:is(html[data-ag-theme-mode="dark"] body, body.dark, body.theme-dark) .ag-sent-paste-card {
+  border-color: rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.ag-sent-paste-card:hover {
+  background: rgba(128, 128, 128, 0.16);
+}
+
+.ag-sent-paste-typed {
+  white-space: pre-wrap;
+  word-break: break-word;
+  padding: 2px 2px 0 2px;
+  line-height: 1.5;
+}
+
+
