@@ -29,7 +29,7 @@ Antigravity 输入框**长文本粘贴自动折叠为引用卡片**扩展（独�
 
 ## 说明
 
-- **适用版本**：Antigravity `2.36 ~ 2.37`（已在 `2.37.0` 实测通过）。
+- **适用版本**：Antigravity `2.36 ~ 2.39`（已在 `2.39.0` 实测通过）。
 - **阈值配置**：默认在 `custom.js` 顶部通过 `PASTE_CHAR_THRESHOLD = 500` 与 `PASTE_LINE_THRESHOLD = 10` 控制，按需可自行调整。
 - 本插件仅作前端 UI 拦截与折叠展示，不修改 Antigravity 核心二进制文件。
 
