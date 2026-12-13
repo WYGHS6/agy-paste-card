@@ -36,13 +36,63 @@
     try {
       const list = loadSentPasteRecords();
       list.unshift(record);
-      if (list.length > 50) list.length = 50;
+      if (list.length > 200) list.length = 200;
       localStorage.setItem(SENT_RECORDS_KEY, JSON.stringify(list));
     } catch (e) {}
   }
 
   function normForMatch(s) {
-    return String(s || '').replace(/\s+/g, '').trim();
+    return String(s || '').replace(/[\s\u200B-\u200D\uFEFF]+/g, '').trim();
+  }
+
+  function matchSentPasteRecord(rawText, rawNorm, records) {
+    if (!rawNorm || !Array.isArray(records) || records.length === 0) return null;
+    for (let i = 0; i < records.length; i++) {
+      const r = records[i];
+      if (!r || !Array.isArray(r.chips) || r.chips.length === 0) continue;
+      if (r.fullNorm && normForMatch(r.fullNorm) === rawNorm) {
+        return {
+          chips: r.chips,
+          typedText: String(r.typedText || '').replace(/[\u200B-\u200D\uFEFF]+/g, '').trim()
+        };
+      }
+      const combined = r.chips.map((c) => c.text).join('\n\n---\n\n');
+      const typed = String(r.typedText || '').replace(/[\u200B-\u200D\uFEFF]+/g, '').trim();
+      if (typed) {
+        if (normForMatch(typed + combined) === rawNorm || normForMatch(combined + typed) === rawNorm) {
+          return { chips: r.chips, typedText: typed };
+        }
+      } else if (normForMatch(combined) === rawNorm) {
+        return { chips: r.chips, typedText: '' };
+      }
+    }
+    for (let i = 0; i < records.length; i++) {
+      const r = records[i];
+      if (!r || !Array.isArray(r.chips) || r.chips.length === 0) continue;
+      let allMatched = true;
+      let totalChipNormLen = 0;
+      for (let j = 0; j < r.chips.length; j++) {
+        const cn = normForMatch(r.chips[j].text);
+        if (!cn || rawNorm.indexOf(cn) < 0) {
+          allMatched = false;
+          break;
+        }
+        totalChipNormLen += cn.length;
+      }
+      if (!allMatched || totalChipNormLen === 0) continue;
+      let typed = String(r.typedText || '').replace(/[\u200B-\u200D\uFEFF]+/g, '').trim();
+      if (!typed && rawNorm.length > totalChipNormLen) {
+        let rest = rawText;
+        for (let j = 0; j < r.chips.length; j++) {
+          const ct = String(r.chips[j].text || '').trim();
+          if (ct) rest = rest.replace(ct, '');
+        }
+        rest = rest.replace(/(?:^|\n)\s*---\s*(?:\n|$)/g, '\n').replace(/[\u200B-\u200D\uFEFF]+/g, '').trim();
+        typed = rest;
+      }
+      return { chips: r.chips, typedText: typed };
+    }
+    return null;
   }
 
   function getComposerBox() {
@@ -241,7 +291,7 @@
       editorWrap.style.overflow = 'hidden';
       editorWrap.setAttribute('data-ag-flushing', '1');
     }
-    const typedText = String(editor.innerText || editor.textContent || '').trim();
+    const typedText = String(editor.innerText || editor.textContent || '').replace(/[\u200B-\u200D\uFEFF]+/g, '').trim();
     const chipsSnapshot = pastedChips.map((c) => ({
       text: c.text,
       lines: c.lines,
@@ -374,28 +424,7 @@
       const rawNorm = normForMatch(rawText);
       if (!rawNorm) continue;
 
-      let matched = records.find((r) => r && r.fullNorm && r.fullNorm === rawNorm);
-      if (!matched) {
-        const lineCount = rawText.split('\n').length;
-        if (rawText.length >= PASTE_CHAR_THRESHOLD || lineCount >= PASTE_LINE_THRESHOLD) {
-          const firstLine =
-            rawText
-              .split('\n')
-              .map((s) => s.trim())
-              .find((s) => s.length > 0) || '';
-          matched = {
-            chips: [
-              {
-                text: rawText,
-                lines: lineCount,
-                chars: rawText.length,
-                preview: firstLine.length > 28 ? firstLine.slice(0, 28) + '…' : firstLine
-              }
-            ],
-            typedText: ''
-          };
-        }
-      }
+      const matched = matchSentPasteRecord(rawText, rawNorm, records);
       if (!matched || !matched.chips || matched.chips.length === 0) continue;
 
       bubble.setAttribute('data-ag-paste-rendered', '1');
