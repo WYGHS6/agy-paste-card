@@ -151,8 +151,22 @@
   cursor: pointer;
 }
 
-.ag-paste-modal-btn:hover {
+.ag-paste-modal-btn:hover:not(:disabled) {
   background: rgba(128, 128, 128, 0.14);
+}
+
+.ag-paste-modal-btn:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+
+.ag-paste-modal-btn-primary {
+  border-color: rgba(96, 154, 248, 0.48) !important;
+  background: rgba(96, 154, 248, 0.18) !important;
+}
+
+.ag-paste-modal-btn-primary:hover:not(:disabled) {
+  background: rgba(96, 154, 248, 0.28) !important;
 }
 
 html body #ag-paste-preview-modal pre.ag-paste-modal-body,
@@ -170,6 +184,30 @@ html body #ag-paste-preview-modal pre.ag-paste-modal-body,
   line-height: 1.55 !important;
   white-space: pre-wrap;
   word-break: break-word;
+}
+
+html body #ag-paste-preview-modal textarea.ag-paste-modal-editor {
+  width: 100% !important;
+  height: min(46vh, 420px);
+  min-height: 220px;
+  max-height: calc(78vh - 54px);
+  flex: 1 1 auto;
+  margin: 0 !important;
+  padding: 14px 16px !important;
+  border: none !important;
+  border-radius: 0 !important;
+  outline: none !important;
+  box-shadow: none !important;
+  background: transparent !important;
+  background-color: transparent !important;
+  background-image: none !important;
+  color: inherit !important;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace !important;
+  font-size: 12.5px !important;
+  line-height: 1.55 !important;
+  resize: vertical;
+  box-sizing: border-box !important;
+  overflow: auto !important;
 }
 
 /* 对话历史气泡内的已折叠引用卡片与下方附言 */

@@ -1,7 +1,7 @@
 /**
- * user/custom.js — Antigravity 长文本粘贴自动折叠为引用卡片扩展
+ * user/custom.js — Antigravity 长文本粘贴自动折叠为引用卡片扩展 (v2.1.0)
  * 功能：粘贴 >=500 字或 >=10 行的长文本时自动折叠为输入框顶部引用胶囊，
- *       发送后在历史气泡内保持折叠卡片 + 附言分离显示，点击弹出亚克力全文预览。
+ *       发送后在历史气泡内保持折叠卡片 + 附言分离显示，未发送时点击弹窗支持直接就地编辑、还原与展开到输入框。
  */
 (function () {
   if (typeof window.__ag_paste_card_cleanup === 'function') {
@@ -21,6 +21,20 @@
   const pastedChips = [];
   let pasteSeq = 0;
   let isInjectingPaste = false;
+  let pasteModalEscHandler = null;
+
+  function computeChipMeta(rawText) {
+    const text = String(rawText || '').replace(/\r\n/g, '\n');
+    const lines = text ? text.split('\n').length : 0;
+    const chars = text.length;
+    const firstLine =
+      text
+        .split('\n')
+        .map((s) => s.trim())
+        .find((s) => s.length > 0) || '';
+    const preview = firstLine.length > 28 ? firstLine.slice(0, 28) + '…' : firstLine;
+    return { text, lines, chars, preview };
+  }
 
   function loadSentPasteRecords() {
     try {
@@ -112,6 +126,10 @@
   }
 
   function closePastePreview() {
+    if (pasteModalEscHandler) {
+      document.removeEventListener('keydown', pasteModalEscHandler, true);
+      pasteModalEscHandler = null;
+    }
     const modal = document.getElementById(PASTE_MODAL_ID);
     if (modal) modal.remove();
   }
@@ -131,11 +149,20 @@
 
     const title = document.createElement('span');
     title.className = 'ag-paste-modal-title';
-    title.textContent = '引用文本 · ' + chip.lines + ' 行 / ' + chip.chars + ' 字';
+    const updateTitle = (meta, dirty, isEmpty) => {
+      if (isEmpty) {
+        title.textContent = '引用文本 · 内容为空（关闭将保留原文）';
+      } else {
+        title.textContent =
+          '引用文本 · ' + meta.lines + ' 行 / ' + meta.chars + ' 字' + (dirty ? ' · 已修改' : '');
+      }
+    };
+    updateTitle(chip, false, false);
 
     const actions = document.createElement('div');
     actions.className = 'ag-paste-modal-actions';
 
+    let bodyEl;
     if (readOnly) {
       const copyBtn = document.createElement('button');
       copyBtn.type = 'button';
@@ -149,45 +176,128 @@
         } catch (e) {}
       });
       actions.appendChild(copyBtn);
+
+      const closeBtn = document.createElement('button');
+      closeBtn.type = 'button';
+      closeBtn.className = 'ag-paste-modal-btn ag-paste-modal-close';
+      closeBtn.textContent = '关闭';
+      closeBtn.addEventListener('click', closePastePreview);
+      actions.appendChild(closeBtn);
+
+      const pre = document.createElement('pre');
+      pre.className = 'ag-paste-modal-body';
+      pre.textContent = chip.text;
+      bodyEl = pre;
     } else {
+      const originalText = String(chip.text || '').replace(/\r\n/g, '\n');
+
+      const editorArea = document.createElement('textarea');
+      editorArea.className = 'ag-paste-modal-editor';
+      editorArea.value = originalText;
+      editorArea.spellcheck = false;
+      editorArea.setAttribute('aria-label', '编辑引用文本');
+
+      const resetBtn = document.createElement('button');
+      resetBtn.type = 'button';
+      resetBtn.className = 'ag-paste-modal-btn';
+      resetBtn.textContent = '还原';
+      resetBtn.disabled = true;
+      resetBtn.addEventListener('click', () => {
+        editorArea.value = originalText;
+        const meta = computeChipMeta(originalText);
+        chip.text = meta.text;
+        chip.lines = meta.lines;
+        chip.chars = meta.chars;
+        chip.preview = meta.preview;
+        renderPasteChips();
+        updateTitle(meta, false, false);
+        resetBtn.disabled = true;
+        editorArea.focus();
+      });
+
       const unwrapBtn = document.createElement('button');
       unwrapBtn.type = 'button';
       unwrapBtn.className = 'ag-paste-modal-btn';
       unwrapBtn.textContent = '展开到输入框';
       unwrapBtn.addEventListener('click', () => {
+        const latest = editorArea.value.replace(/\r\n/g, '\n');
         const idx = pastedChips.findIndex((c) => c.id === chip.id);
         if (idx >= 0) pastedChips.splice(idx, 1);
         renderPasteChips();
         closePastePreview();
-        const editor = getComposerEditor();
-        if (editor) {
-          insertTextAtEnd(editor, chip.text);
+        if (latest.length > 0) {
+          const editor = getComposerEditor();
+          if (editor) {
+            insertTextAtEnd(editor, latest);
+          }
         }
       });
+
+      const doneBtn = document.createElement('button');
+      doneBtn.type = 'button';
+      doneBtn.className = 'ag-paste-modal-btn ag-paste-modal-btn-primary ag-paste-modal-close';
+      doneBtn.textContent = '完成';
+      doneBtn.addEventListener('click', closePastePreview);
+
+      editorArea.addEventListener('input', () => {
+        const val = editorArea.value.replace(/\r\n/g, '\n');
+        const isEmpty = val.length === 0;
+        if (!isEmpty) {
+          const meta = computeChipMeta(val);
+          chip.text = meta.text;
+          chip.lines = meta.lines;
+          chip.chars = meta.chars;
+          chip.preview = meta.preview;
+          renderPasteChips();
+          updateTitle(meta, meta.text !== originalText, false);
+        } else {
+          updateTitle({ lines: 0, chars: 0 }, true, true);
+        }
+        resetBtn.disabled = val === originalText;
+      });
+
+      editorArea.addEventListener('keydown', (ev) => {
+        if ((ev.ctrlKey || ev.metaKey) && ev.key === 'Enter') {
+          ev.preventDefault();
+          ev.stopPropagation();
+          closePastePreview();
+        }
+      });
+
+      actions.appendChild(resetBtn);
       actions.appendChild(unwrapBtn);
+      actions.appendChild(doneBtn);
+      bodyEl = editorArea;
     }
 
-    const closeBtn = document.createElement('button');
-    closeBtn.type = 'button';
-    closeBtn.className = 'ag-paste-modal-btn ag-paste-modal-close';
-    closeBtn.textContent = '关闭';
-    closeBtn.addEventListener('click', closePastePreview);
-
-    actions.appendChild(closeBtn);
     header.appendChild(title);
     header.appendChild(actions);
 
-    const body = document.createElement('pre');
-    body.className = 'ag-paste-modal-body';
-    body.textContent = chip.text;
-
     dialog.appendChild(header);
-    dialog.appendChild(body);
+    dialog.appendChild(bodyEl);
     backdrop.appendChild(dialog);
     backdrop.addEventListener('click', (ev) => {
       if (ev.target === backdrop) closePastePreview();
     });
+    pasteModalEscHandler = (ev) => {
+      if (ev.key === 'Escape' && document.getElementById(PASTE_MODAL_ID)) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        closePastePreview();
+      }
+    };
+    document.addEventListener('keydown', pasteModalEscHandler, true);
     document.body.appendChild(backdrop);
+
+    if (!readOnly && bodyEl && typeof bodyEl.focus === 'function') {
+      requestAnimationFrame(() => {
+        try {
+          bodyEl.focus();
+          const len = bodyEl.value.length;
+          bodyEl.setSelectionRange(len, len);
+        } catch (e) {}
+      });
+    }
   }
 
   function renderPasteChips() {
@@ -216,7 +326,7 @@
       const mainBtn = document.createElement('button');
       mainBtn.type = 'button';
       mainBtn.className = 'ag-paste-chip-main';
-      mainBtn.title = '点击预览全部内容或转回输入框';
+      mainBtn.title = '点击查看或直接编辑内容，也可展开到输入框';
 
       const icon = document.createElement('span');
       icon.className = 'ag-paste-chip-badge';
@@ -261,20 +371,26 @@
     }
     const existing = String(editor.textContent || '').trim();
     const payload = existing.length > 0 ? '\n\n' + text : text;
+    const prevInjecting = isInjectingPaste;
+    isInjectingPaste = true;
     try {
-      const dt = new DataTransfer();
-      dt.setData('text/plain', payload);
-      const pasteEv = new ClipboardEvent('paste', {
-        bubbles: true,
-        cancelable: true,
-        clipboardData: dt
-      });
-      editor.dispatchEvent(pasteEv);
-      if (pasteEv.defaultPrevented) return;
-    } catch (e) {}
-    try {
-      document.execCommand('insertText', false, payload);
-    } catch (e) {}
+      try {
+        const dt = new DataTransfer();
+        dt.setData('text/plain', payload);
+        const pasteEv = new ClipboardEvent('paste', {
+          bubbles: true,
+          cancelable: true,
+          clipboardData: dt
+        });
+        editor.dispatchEvent(pasteEv);
+        if (pasteEv.defaultPrevented) return;
+      } catch (e) {}
+      try {
+        document.execCommand('insertText', false, payload);
+      } catch (e) {}
+    } finally {
+      isInjectingPaste = prevInjecting;
+    }
   }
 
   function flushChipsAndSubmit() {
@@ -350,24 +466,17 @@
     if (e.clipboardData.files && e.clipboardData.files.length > 0) return;
     const raw = e.clipboardData.getData('text/plain');
     if (!raw) return;
-    const normalized = raw.replace(/\r\n/g, '\n');
-    const lines = normalized.split('\n').length;
-    const chars = normalized.length;
-    if (chars < PASTE_CHAR_THRESHOLD && lines < PASTE_LINE_THRESHOLD) return;
+    const meta = computeChipMeta(raw);
+    if (meta.chars < PASTE_CHAR_THRESHOLD && meta.lines < PASTE_LINE_THRESHOLD) return;
 
     e.preventDefault();
     e.stopPropagation();
-    const firstLine = normalized
-      .split('\n')
-      .map((s) => s.trim())
-      .find((s) => s.length > 0) || '';
-    const preview = firstLine.length > 28 ? firstLine.slice(0, 28) + '…' : firstLine;
     pastedChips.push({
       id: ++pasteSeq,
-      text: normalized,
-      lines,
-      chars,
-      preview
+      text: meta.text,
+      lines: meta.lines,
+      chars: meta.chars,
+      preview: meta.preview
     });
     renderPasteChips();
   }

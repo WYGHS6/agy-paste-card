@@ -10,7 +10,7 @@ const ROOT = resolve(__dirname, '..');
 const CSS_PATH = join(ROOT, 'custom.css');
 const JS_PATH = join(ROOT, 'custom.js');
 const PID_FILE = join(ROOT, '.daemon.pid');
-const VER = '2.0.0';
+const VER = '2.1.0';
 const STYLE_ID = 'ag-paste-card-style';
 const HASH_KEY = '__ag_paste_card_hash';
 
