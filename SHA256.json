@@ -1,0 +1,44 @@
+{
+  "files": [
+    {
+      "path": "assets/logo.svg",
+      "bytes": 485,
+      "sha256": "9ff066604ee3769625bb206a2e0fada5e6d3aac831aee496b8b6f9f7708c2412"
+    },
+    {
+      "path": "custom.css",
+      "bytes": 7930,
+      "sha256": "578920fb6bc02252459c515681579b0af2ca86a8a46e3c95c571fcb52cf051a8"
+    },
+    {
+      "path": "custom.js",
+      "bytes": 35593,
+      "sha256": "b8ff6b41d40ddfbdd8f9982bf25510af5d9631c3b6732d32270c24926690a075"
+    },
+    {
+      "path": "LICENSE",
+      "bytes": 1063,
+      "sha256": "1e4d8746e69e39d789a1a8657aedba614bb43f13ed8d08fa3642a8d2afe98cdc"
+    },
+    {
+      "path": "mcp_config.json",
+      "bytes": 141,
+      "sha256": "6078c635536c289f57c34350512b9616d50b184d50cf39d764184a680871de14"
+    },
+    {
+      "path": "plugin.json",
+      "bytes": 529,
+      "sha256": "3aa4e76b0a27d01ab66ad9af48567faf094bcb7d2c26db8d46d2bbd70d995c66"
+    },
+    {
+      "path": "README.md",
+      "bytes": 4807,
+      "sha256": "73191243e6b804d24c9bba3a58586c40edce3ee26a635eeec66b8f3b57673691"
+    },
+    {
+      "path": "server/paste_card_mcp.mjs",
+      "bytes": 8613,
+      "sha256": "562b249f4605a56ef46318d1c7df0035160acaf0db0f397c09376c0678a56ded"
+    }
+  ]
+}

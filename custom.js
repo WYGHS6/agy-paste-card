@@ -1,27 +1,110 @@
-/**
- * user/custom.js — Antigravity 长文本粘贴自动折叠为引用卡片扩展 (v2.1.0)
- * 功能：粘贴 >=500 字或 >=10 行的长文本时自动折叠为输入框顶部引用胶囊，
- *       发送后在历史气泡内保持折叠卡片 + 附言分离显示，未发送时点击弹窗支持直接就地编辑、还原与展开到输入框。
- */
-(function () {
-  if (typeof window.__ag_paste_card_cleanup === 'function') {
-    try {
-      window.__ag_paste_card_cleanup();
-    } catch (e) {}
+;((host)=>{
+  'use strict';
+  const {id,version,cleanup,style}={
+  "id": "agy-paste-card",
+  "version": "2.2.0",
+  "cleanup": "__ag_paste_card_cleanup",
+  "style": "ag-paste-card-style"
+};
+  const registry=window.__agyPublicPluginsV1 ||= Object.create(null);
+  const owner=host && typeof host.onCleanup==='function'?'theme':'native';
+  const prev=registry[id];
+  if(owner==='native'&&prev?.alive?.()&&prev.owner==='theme')return;
+  if (prev?.dispose) prev.dispose();
+  if(id==='agy-selection-translate'&&typeof window.__ag_translate_cleanup==='function'){
+    window.__ag_translate_cleanup();
+    delete window.__ag_translate_cleanup;
   }
-
-  let disposed = false;
-  let rafId = 0;
-
-  // ---- 长文本粘贴自动折叠为引用卡片 ----------------------------------------
+  const subscriptions=new Set();
+  const scoped=Object.create(host||null);
+  Object.defineProperty(scoped,'onCleanup',{value:fn=>{if(typeof fn==='function')subscriptions.add(fn)}});
+  let fn,dead=false;
+  const entry={owner,version,alive:()=>!dead&&registry[id]===entry&&window[cleanup]===dispose,dispose};
+  function dispose(){
+    if(dead)return;
+    dead=true;
+    if(registry[id]!==entry)return;
+    try{
+      for(const cb of subscriptions)try{cb()}catch{}
+      if(fn&&!subscriptions.has(fn))fn();
+    }finally{
+      subscriptions.clear();
+      if(window[cleanup]===dispose)delete window[cleanup];
+      if(owner==='native')document.getElementById(style)?.remove();
+      if(registry[id]===entry)delete registry[id];
+    }
+  }
+  registry[id]=entry;
+  try{
+    ((ctx)=>{
+/**
+ * AGY 长文本折叠 2.2.0
+ * 仅用当前窗口内存。非空选区走原生粘贴。手动折叠优先处理已确认的连续尾部粘贴。
+ */
+;(function () {
+  'use strict';
+  if (typeof window.__ag_paste_card_cleanup === 'function') window.__ag_paste_card_cleanup();
+  const bridge = window.__agyComposerV1 ||= { owner: null };
+  const previousPending = bridge.hasPendingPaste;
   const PASTE_CHAR_THRESHOLD = 500;
   const PASTE_LINE_THRESHOLD = 10;
   const PASTE_MODAL_ID = 'ag-paste-preview-modal';
-  const SENT_RECORDS_KEY = 'ag_sent_paste_records_v1';
-  const pastedChips = [];
-  let pasteSeq = 0;
-  let isInjectingPaste = false;
-  let pasteModalEscHandler = null;
+  const FOLD_BTN_ATTR = 'data-ag-paste-fold-btn';
+  const SEND = '[data-testid="send-button"],[data-testid="input-send-button"],button[aria-label="发送"],button[aria-label="Send"]';
+  const BUBBLE = '[data-testid="user-message-bubble"]';
+  const drafts = new Map();
+  const folds = new Map();
+  const records = new Map();
+  const timers = new Set();
+  let disposed = false, composing = false, writing = false;
+  let active = null, action = null, ownClick = null, pendingPaste = null, tail = null;
+  let editSeq = 0, pasteSeq = 0, pasteModalEscHandler = null;
+  let syncTimer = 0, inputTimer = 0, noticeTimer = 0, noticeEl = null;
+
+  function later(fn, ms) {
+    const id = setTimeout(() => {
+      timers.delete(id);
+      if (!disposed) fn();
+    }, ms);
+    timers.add(id);
+    return id;
+  }
+  function cancel(id) {
+    if (id) clearTimeout(id);
+    timers.delete(id);
+  }
+  function notify(text) {
+    if (!document.body || disposed) return;
+    noticeEl?.remove();
+    cancel(noticeTimer);
+    noticeEl = document.createElement('div');
+    noticeEl.className = 'ag-paste-notice';
+    noticeEl.setAttribute('role', 'status');
+    noticeEl.textContent = text;
+    document.body.appendChild(noticeEl);
+    noticeTimer = later(() => noticeEl?.remove(), 4200);
+  }
+
+  function findFooterRow(box) {
+    if (!box || !box.querySelector) return null;
+    const directFooter = box.querySelector('.agy-composer-footer');
+    if (directFooter && directFooter.children.length >= 2) {
+      return directFooter;
+    }
+    const rows = box.querySelectorAll('div.flex.w-full.items-center.justify-between');
+    for (let i = rows.length - 1; i >= 0; i--) {
+      const r = rows[i];
+      if (r.getAttribute('data-testid') === 'input-box-bottom-toolbar') continue;
+      if (r.querySelector('[data-testid="model-selector-trigger"], [data-testid="send-button"]')) {
+        return r;
+      }
+    }
+    for (let i = rows.length - 1; i >= 0; i--) {
+      const r = rows[i];
+      if (r.getAttribute('data-testid') !== 'input-box-bottom-toolbar') return r;
+    }
+    return directFooter || null;
+  }
 
   function computeChipMeta(rawText) {
     const text = String(rawText || '').replace(/\r\n/g, '\n');
@@ -34,79 +117,6 @@
         .find((s) => s.length > 0) || '';
     const preview = firstLine.length > 28 ? firstLine.slice(0, 28) + '…' : firstLine;
     return { text, lines, chars, preview };
-  }
-
-  function loadSentPasteRecords() {
-    try {
-      const raw = localStorage.getItem(SENT_RECORDS_KEY);
-      const arr = raw ? JSON.parse(raw) : [];
-      return Array.isArray(arr) ? arr : [];
-    } catch (e) {
-      return [];
-    }
-  }
-
-  function saveSentPasteRecord(record) {
-    try {
-      const list = loadSentPasteRecords();
-      list.unshift(record);
-      if (list.length > 200) list.length = 200;
-      localStorage.setItem(SENT_RECORDS_KEY, JSON.stringify(list));
-    } catch (e) {}
-  }
-
-  function normForMatch(s) {
-    return String(s || '').replace(/[\s\u200B-\u200D\uFEFF]+/g, '').trim();
-  }
-
-  function matchSentPasteRecord(rawText, rawNorm, records) {
-    if (!rawNorm || !Array.isArray(records) || records.length === 0) return null;
-    for (let i = 0; i < records.length; i++) {
-      const r = records[i];
-      if (!r || !Array.isArray(r.chips) || r.chips.length === 0) continue;
-      if (r.fullNorm && normForMatch(r.fullNorm) === rawNorm) {
-        return {
-          chips: r.chips,
-          typedText: String(r.typedText || '').replace(/[\u200B-\u200D\uFEFF]+/g, '').trim()
-        };
-      }
-      const combined = r.chips.map((c) => c.text).join('\n\n---\n\n');
-      const typed = String(r.typedText || '').replace(/[\u200B-\u200D\uFEFF]+/g, '').trim();
-      if (typed) {
-        if (normForMatch(typed + combined) === rawNorm || normForMatch(combined + typed) === rawNorm) {
-          return { chips: r.chips, typedText: typed };
-        }
-      } else if (normForMatch(combined) === rawNorm) {
-        return { chips: r.chips, typedText: '' };
-      }
-    }
-    for (let i = 0; i < records.length; i++) {
-      const r = records[i];
-      if (!r || !Array.isArray(r.chips) || r.chips.length === 0) continue;
-      let allMatched = true;
-      let totalChipNormLen = 0;
-      for (let j = 0; j < r.chips.length; j++) {
-        const cn = normForMatch(r.chips[j].text);
-        if (!cn || rawNorm.indexOf(cn) < 0) {
-          allMatched = false;
-          break;
-        }
-        totalChipNormLen += cn.length;
-      }
-      if (!allMatched || totalChipNormLen === 0) continue;
-      let typed = String(r.typedText || '').replace(/[\u200B-\u200D\uFEFF]+/g, '').trim();
-      if (!typed && rawNorm.length > totalChipNormLen) {
-        let rest = rawText;
-        for (let j = 0; j < r.chips.length; j++) {
-          const ct = String(r.chips[j].text || '').trim();
-          if (ct) rest = rest.replace(ct, '');
-        }
-        rest = rest.replace(/(?:^|\n)\s*---\s*(?:\n|$)/g, '\n').replace(/[\u200B-\u200D\uFEFF]+/g, '').trim();
-        typed = rest;
-      }
-      return { chips: r.chips, typedText: typed };
-    }
-    return null;
   }
 
   function getComposerBox() {
@@ -122,7 +132,147 @@
   function getComposerEditor(box) {
     const b = box || getComposerBox();
     if (!b) return null;
-    return b.querySelector('[data-lexical-editor="true"], [contenteditable="true"]');
+    return b.querySelector('[data-lexical-editor="true"], [contenteditable="true"], textarea');
+  }
+
+
+  function route(box) {
+    return JSON.stringify([location.pathname, location.search, location.hash, box?.getAttribute('data-conversation-id')]);
+  }
+  function current(s) {
+    return !disposed && !!s && active === s && s.key === route(s.box) &&
+      s.box.isConnected && s.ed.isConnected && getComposerBox() === s.box && getComposerEditor(s.box) === s.ed;
+  }
+  function syncSession() {
+    if (disposed) return null;
+    if (current(active)) return active;
+    const box = getComposerBox(), ed = box && getComposerEditor(box);
+    if (active) {
+      active.box.removeAttribute('data-ag-has-paste-chips');
+      active.box.querySelector('.ag-paste-chips-bar')?.remove();
+      active.box.querySelector('.ag-paste-fold-btn')?.remove();
+      if (action?.s === active && !action.submitted) {
+        active.draft.resume = {before:action.before, text:action.text, chips:action.chips};
+      }
+      if (active.draft.rescue?.submitted) active.draft.rescue = null;
+      if (!active.draft.chips.length && !active.draft.rescue && !active.draft.resume) drafts.delete(active.key);
+      closePastePreview();
+      for (const bubble of folds.keys()) unrender(bubble);
+      composing = false;
+      ++editSeq;
+      tail = pendingPaste = null;
+      if (action) release(action);
+      active = null;
+    }
+    if (!ed) return null;
+    const key = route(box);
+    if (!drafts.has(key)) drafts.set(key, {chips: [], rescue: null});
+    active = {box, ed, key, draft: drafts.get(key)};
+    const saved = active.draft.resume;
+    if (saved) {
+      delete active.draft.resume;
+      if (textOf(ed) !== saved.text) active.draft.rescue = {text:saved.text, blocked:true};
+    }
+    renderPasteChips();
+    return active;
+  }
+  function hasPendingPaste() {
+    const s = syncSession();
+    return !!(s && (s.draft.chips.length || s.draft.rescue));
+  }
+  function textOf(ed) {
+    const raw = ed.tagName === 'TEXTAREA' ? ed.value : ed.innerText ?? ed.textContent;
+    // 单独的空段落是编辑器的占位符，保留真实内容中的空行、缩进、ZWJ 和 ZWNJ。
+    if (ed.tagName !== 'TEXTAREA' && raw === '\n' && !ed.textContent) return '';
+    return String(raw || '').replace(/\r\n/g, '\n');
+  }
+  function selected(ed) {
+    if (ed.tagName === 'TEXTAREA') return ed.selectionStart !== ed.selectionEnd;
+    const sel = window.getSelection();
+    return !!(sel && !sel.isCollapsed && (ed.contains(sel.anchorNode) || ed.contains(sel.focusNode)));
+  }
+  function rich(ed) {
+    return !!ed.querySelector('[contenteditable="false"], [data-uri], [data-beautiful-mention], img');
+  }
+  function enough(text) {
+    return text.length >= PASTE_CHAR_THRESHOLD || text.split('\n', PASTE_LINE_THRESHOLD).length >= PASTE_LINE_THRESHOLD;
+  }
+  function joinDraft(before, added) {
+    return before ? before + '\n\n' + added : added;
+  }
+
+  // 选区严格限定在目标编辑器。用一次编辑替换，绝不先删再补写附言。
+  function replace(s, value, append) {
+    const ed = s.ed;
+    const initial = textOf(ed);
+    ed.focus();
+    if (!current(s) || textOf(ed) !== initial ||
+        (document.activeElement && !ed.contains(document.activeElement))) return;
+    if (ed.tagName === 'TEXTAREA') {
+      ed.setSelectionRange(append ? ed.value.length : 0, ed.value.length);
+    } else {
+      const sel = window.getSelection();
+      if (!sel) return;
+      const range = document.createRange();
+      range.selectNodeContents(ed);
+      if (append) range.collapse(false);
+      sel.removeAllRanges();
+      sel.addRange(range);
+    }
+    if (value && ed.hasAttribute('data-lexical-editor') &&
+        typeof DataTransfer !== 'undefined' && typeof ClipboardEvent !== 'undefined') {
+      const old = textOf(ed);
+      const dt = new DataTransfer();
+      dt.setData('text/plain', value);
+      const event = new ClipboardEvent('paste', {bubbles: true, cancelable: true, clipboardData: dt});
+      ed.dispatchEvent(event);
+      if (event.defaultPrevented || old !== textOf(ed) || !current(s)) return;
+    }
+    document.execCommand(value ? 'insertText' : 'delete', false, value || null);
+  }
+
+  function write(s, before, expected, append) {
+    if (writing || !current(s) || textOf(s.ed) !== before || rich(s.ed)) return false;
+    writing = true;
+    ++editSeq;
+    tail = pendingPaste = null;
+    try {
+      try { replace(s, append ? expected.slice(before.length) : expected, append); } catch {}
+      if (current(s) && textOf(s.ed) === expected) return true;
+      if (current(s) && textOf(s.ed) !== before) {
+        try { replace(s, before, false); } catch {}
+      }
+      if (!current(s) || textOf(s.ed) !== before) {
+        // 当前框可能只写了一部分。冻结自动拼接，提供只读快照供人工恢复。
+        s.draft.rescue = {text: before, blocked: true};
+      }
+      notify('写入未完成，已停止操作。请核对草稿和引用');
+      return false;
+    } finally {
+      writing = false;
+      if (current(s)) renderPasteChips();
+    }
+  }
+
+  function addChip(s, text) {
+    s.draft.chips.push({id: ++pasteSeq, ...computeChipMeta(text)});
+    renderPasteChips();
+  }
+  function foldEditorTextToChip(s) {
+    if (!current(s) || composing || bridge.owner || rich(s.ed) || s.draft.rescue?.blocked) return;
+    const text = textOf(s.ed);
+    if (!text.trim() || !enough(text)) return;
+    const before = tail?.s === s && tail.exact === text ? tail.before : '';
+    const clip = text.slice(before.length);
+    if (!clip.trim()) return;
+    if (write(s, text, before, false)) addChip(s, clip);
+    syncFoldButton();
+  }
+  function unwrap(s, chip, value) {
+    if (!current(s) || bridge.owner || composing || s.draft.rescue?.blocked) return;
+    const idx = s.draft.chips.indexOf(chip);
+    if (idx < 0 || !value) return;
+    flushChipsAndSubmit(s, {chip, value});
   }
 
   function closePastePreview() {
@@ -136,13 +286,18 @@
 
   function openPastePreview(chip, readOnly) {
     closePastePreview();
-    if (!document.body || !chip) return;
+    const session = active;
+    if (!document.body || !chip || !current(session) || bridge.owner) return;
+    const valid = () => current(session) && session.draft.chips.includes(chip) && !bridge.owner;
     const backdrop = document.createElement('div');
     backdrop.id = PASTE_MODAL_ID;
     backdrop.setAttribute('data-ag-token-ui', '1');
 
     const dialog = document.createElement('div');
     dialog.className = 'ag-paste-modal-card';
+    dialog.setAttribute('role','dialog');
+    dialog.setAttribute('aria-modal','true');
+    dialog.setAttribute('aria-label','引用文本');
 
     const header = document.createElement('div');
     header.className = 'ag-paste-modal-header';
@@ -168,12 +323,12 @@
       copyBtn.type = 'button';
       copyBtn.className = 'ag-paste-modal-btn';
       copyBtn.textContent = '复制全文';
-      copyBtn.addEventListener('click', () => {
+      copyBtn.addEventListener('click', async () => {
         try {
-          navigator.clipboard.writeText(chip.text);
+          await navigator.clipboard.writeText(chip.text);
           copyBtn.textContent = '已复制';
-          setTimeout(() => { copyBtn.textContent = '复制全文'; }, 1500);
-        } catch (e) {}
+          later(() => { copyBtn.textContent = '复制全文'; }, 1500);
+        } catch { copyBtn.textContent = '复制失败'; }
       });
       actions.appendChild(copyBtn);
 
@@ -203,6 +358,7 @@
       resetBtn.textContent = '还原';
       resetBtn.disabled = true;
       resetBtn.addEventListener('click', () => {
+        if (!valid()) return;
         editorArea.value = originalText;
         const meta = computeChipMeta(originalText);
         chip.text = meta.text;
@@ -221,16 +377,7 @@
       unwrapBtn.textContent = '展开到输入框';
       unwrapBtn.addEventListener('click', () => {
         const latest = editorArea.value.replace(/\r\n/g, '\n');
-        const idx = pastedChips.findIndex((c) => c.id === chip.id);
-        if (idx >= 0) pastedChips.splice(idx, 1);
-        renderPasteChips();
-        closePastePreview();
-        if (latest.length > 0) {
-          const editor = getComposerEditor();
-          if (editor) {
-            insertTextAtEnd(editor, latest);
-          }
-        }
+        if (valid() && latest && backdrop.isConnected) unwrap(session, chip, latest);
       });
 
       const doneBtn = document.createElement('button');
@@ -240,8 +387,10 @@
       doneBtn.addEventListener('click', closePastePreview);
 
       editorArea.addEventListener('input', () => {
+        if (!valid()) return;
         const val = editorArea.value.replace(/\r\n/g, '\n');
         const isEmpty = val.length === 0;
+        unwrapBtn.disabled = isEmpty;
         if (!isEmpty) {
           const meta = computeChipMeta(val);
           chip.text = meta.text;
@@ -290,27 +439,32 @@
     document.body.appendChild(backdrop);
 
     if (!readOnly && bodyEl && typeof bodyEl.focus === 'function') {
-      requestAnimationFrame(() => {
+      later(() => {
+        if (!backdrop.isConnected || !valid()) return;
         try {
           bodyEl.focus();
           const len = bodyEl.value.length;
           bodyEl.setSelectionRange(len, len);
         } catch (e) {}
-      });
+      }, 0);
     }
   }
 
   function renderPasteChips() {
-    const box = getComposerBox();
+    const session = active;
+    if (!current(session)) return;
+    const box = session.box;
+    const {chips: pastedChips, rescue} = session.draft;
     const card = getComposerCard(box);
     if (!card) return;
     let bar = card.querySelector('.ag-paste-chips-bar');
-    if (pastedChips.length === 0) {
+    if (pastedChips.length === 0 && (!rescue || rescue.submitted)) {
       if (bar) bar.remove();
       if (box) box.removeAttribute('data-ag-has-paste-chips');
       return;
     }
-    if (box) box.setAttribute('data-ag-has-paste-chips', '1');
+    if (pastedChips.length) box.setAttribute('data-ag-has-paste-chips', '1');
+    else box.removeAttribute('data-ag-has-paste-chips');
     if (!bar) {
       bar = document.createElement('div');
       bar.className = 'ag-paste-chips-bar';
@@ -318,6 +472,26 @@
       card.insertBefore(bar, card.firstChild);
     }
     bar.textContent = '';
+    if (rescue) {
+      const view = document.createElement('button');
+      view.type = 'button';
+      view.className = 'ag-paste-modal-btn';
+      view.textContent = rescue.blocked ? '请核对原稿' : '查看待确认原稿';
+      view.addEventListener('click', () => {
+        if (current(session) && session.draft.rescue === rescue) openPastePreview(computeChipMeta(rescue.text), true);
+      });
+      const dismiss = document.createElement('button');
+      dismiss.type = 'button';
+      dismiss.className = 'ag-paste-modal-btn';
+      dismiss.textContent = '已核对';
+      dismiss.addEventListener('click', () => {
+        if (!current(session) || bridge.owner || session.draft.rescue !== rescue) return;
+        session.draft.rescue = null;
+        renderPasteChips();
+      });
+      bar.appendChild(view);
+      bar.appendChild(dismiss);
+    }
     for (let i = 0; i < pastedChips.length; i++) {
       const chip = pastedChips[i];
       const item = document.createElement('div');
@@ -338,7 +512,7 @@
 
       mainBtn.appendChild(icon);
       mainBtn.appendChild(preview);
-      mainBtn.addEventListener('click', () => openPastePreview(chip));
+      mainBtn.addEventListener('click', () => { if (current(session) && pastedChips.includes(chip)) openPastePreview(chip); });
 
       const delBtn = document.createElement('button');
       delBtn.type = 'button';
@@ -347,6 +521,7 @@
       delBtn.textContent = '×';
       delBtn.addEventListener('click', (ev) => {
         ev.stopPropagation();
+        if (!current(session) || bridge.owner) return;
         const idx = pastedChips.findIndex((c) => c.id === chip.id);
         if (idx >= 0) pastedChips.splice(idx, 1);
         renderPasteChips();
@@ -358,263 +533,365 @@
     }
   }
 
-  function insertTextAtEnd(editor, text) {
-    if (!editor || !text) return;
-    editor.focus();
-    const sel = window.getSelection();
-    if (sel) {
-      const range = document.createRange();
-      range.selectNodeContents(editor);
-      range.collapse(false);
-      sel.removeAllRanges();
-      sel.addRange(range);
-    }
-    const existing = String(editor.textContent || '').trim();
-    const payload = existing.length > 0 ? '\n\n' + text : text;
-    const prevInjecting = isInjectingPaste;
-    isInjectingPaste = true;
-    try {
-      try {
-        const dt = new DataTransfer();
-        dt.setData('text/plain', payload);
-        const pasteEv = new ClipboardEvent('paste', {
-          bubbles: true,
-          cancelable: true,
-          clipboardData: dt
-        });
-        editor.dispatchEvent(pasteEv);
-        if (pasteEv.defaultPrevented) return;
-      } catch (e) {}
-      try {
-        document.execCommand('insertText', false, payload);
-      } catch (e) {}
-    } finally {
-      isInjectingPaste = prevInjecting;
-    }
+  // 只折叠本窗口内、新出现且全文一致的用户消息。无稳定消息 ID 时仅关联同一 DOM 节点。
+  function messageId(b) {
+    return b.closest('[data-message-id]')?.getAttribute('data-message-id') || b.getAttribute('data-step-index') || '';
   }
-
-  function flushChipsAndSubmit() {
-    if (pastedChips.length === 0 || isInjectingPaste) return false;
-    const box = getComposerBox();
-    const editor = getComposerEditor(box);
-    if (!editor) return false;
-    isInjectingPaste = true;
-    const editorWrap = editor.closest('.relative.w-full') || editor;
-    const lockedHeight = editorWrap ? editorWrap.getBoundingClientRect().height : 0;
-    if (editorWrap && lockedHeight > 0) {
-      editorWrap.style.height = Math.round(lockedHeight) + 'px';
-      editorWrap.style.maxHeight = Math.round(lockedHeight) + 'px';
-      editorWrap.style.overflow = 'hidden';
-      editorWrap.setAttribute('data-ag-flushing', '1');
+  function bubbleText(el) {
+    const raw = textOf(el);
+    if (!el.querySelector('a')) return raw;
+    return raw.replace(/[（(]\s*(?:opens in external browser|在外部浏览器中打开)\s*[）)]/gi, '');
+  }
+  function unrender(bubble) {
+    const view = folds.get(bubble);
+    if (!view) return;
+    view.content.removeAttribute('data-ag-paste-src-hidden');
+    view.el.remove();
+    folds.delete(bubble);
+  }
+  function renderSent(bubble, content, record) {
+    const el = document.createElement('div');
+    el.className = 'ag-sent-paste-view';
+    el.setAttribute('data-ag-token-ui', '1');
+    for (const chip of record.chips) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'ag-sent-paste-card';
+      btn.textContent = '引用 ' + chip.lines + ' 行 / ' + chip.chars + ' 字 · ' + chip.preview;
+      btn.addEventListener('click', () => {
+        if (current(active) && active.key === record.key) openPastePreview(chip, true);
+      });
+      el.appendChild(btn);
     }
-    const typedText = String(editor.innerText || editor.textContent || '').replace(/[\u200B-\u200D\uFEFF]+/g, '').trim();
-    const chipsSnapshot = pastedChips.map((c) => ({
-      text: c.text,
-      lines: c.lines,
-      chars: c.chars,
-      preview: c.preview
-    }));
-    const combined = chipsSnapshot.map((c) => c.text).join('\n\n---\n\n');
-    const fullTextNorm = normForMatch(typedText ? typedText + combined : combined);
-    saveSentPasteRecord({
-      chips: chipsSnapshot,
-      typedText,
-      fullNorm: fullTextNorm
-    });
-
-    pastedChips.length = 0;
-    renderPasteChips();
-    closePastePreview();
-    insertTextAtEnd(editor, combined);
-
-    const releaseLock = () => {
-      if (editorWrap) {
-        editorWrap.style.height = '';
-        editorWrap.style.maxHeight = '';
-        editorWrap.style.overflow = '';
-        editorWrap.removeAttribute('data-ag-flushing');
+    if (record.before) {
+      const note = document.createElement('div');
+      note.className = 'ag-sent-paste-typed';
+      note.textContent = record.before;
+      el.appendChild(note);
+    }
+    content.parentElement.insertBefore(el, content);
+    content.setAttribute('data-ag-paste-src-hidden','1');
+    folds.set(bubble, {content, el, record});
+  }
+  function syncHistory() {
+    const s = syncSession();
+    if (!s) return;
+    for (const [b, view] of folds) {
+      if (!b.isConnected || !view.el.isConnected || !b.contains(view.content) ||
+          view.record.key !== s.key || view.record.id !== messageId(b) ||
+          view.content.textContent !== view.sourceText) unrender(b);
+    }
+    const rescue = s.draft.rescue;
+    if (!rescue?.submitted && !records.size) return;
+    for (const b of document.querySelectorAll(BUBBLE)) {
+      if (folds.has(b)) continue;
+      const content = b.querySelector('[data-testid="user-message-content"]');
+      if (!content) continue;
+      const id = messageId(b);
+      const token = id ? JSON.stringify([s.key, id]) : b;
+      let rec = records.get(token);
+      if (rescue?.submitted && s.draft.rescue === rescue && !rescue.seen.has(token) &&
+          bubbleText(content) === rescue.text) {
+        rec = {key: s.key, id, text: rescue.text, chips: rescue.chips, before: rescue.before};
+        records.set(token, rec);
+        if (records.size > 40) records.delete(records.keys().next().value);
+        s.draft.rescue = null;
+        renderPasteChips();
       }
-      isInjectingPaste = false;
-    };
-
-    requestAnimationFrame(() => {
-      setTimeout(() => {
-        try {
-          const b = getComposerBox();
-          const sendBtn =
-            b &&
-            b.querySelector(
-              '[data-testid="send-button"], button[aria-label*="发送"], button[aria-label*="Send"]'
-            );
-          if (sendBtn && !sendBtn.disabled) {
-            sendBtn.click();
-          }
-        } finally {
-          setTimeout(releaseLock, 80);
-        }
-      }, 16);
-    });
-    return true;
+      if (!rec || rec.key !== s.key || bubbleText(content) !== rec.text) continue;
+      renderSent(b, content, rec);
+      folds.get(b).sourceText = content.textContent;
+    }
   }
 
-  function onDocPaste(e) {
-    if (disposed || isInjectingPaste) return;
-    const editor = getComposerEditor();
-    if (!editor) return;
-    if (!(e.target instanceof Node) || !editor.contains(e.target)) return;
-    if (!e.clipboardData) return;
-    if (e.clipboardData.files && e.clipboardData.files.length > 0) return;
-    const raw = e.clipboardData.getData('text/plain');
-    if (!raw) return;
-    const meta = computeChipMeta(raw);
-    if (meta.chars < PASTE_CHAR_THRESHOLD && meta.lines < PASTE_LINE_THRESHOLD) return;
-
-    e.preventDefault();
-    e.stopPropagation();
-    pastedChips.push({
-      id: ++pasteSeq,
-      text: meta.text,
-      lines: meta.lines,
-      chars: meta.chars,
-      preview: meta.preview
-    });
+  function release(op) {
+    if (!op || action !== op) return;
+    cancel(op.timer); cancel(op.deadline);
+    if (op.frame != null) cancelAnimationFrame(op.frame);
+    action = null;
+    ownClick = null;
+    if (bridge.owner === 'paste') bridge.owner = null;
+  }
+  function sendable(s) {
+    return current(s) && !composing && !rich(s.ed) &&
+      !s.box.querySelector('[data-testid="stop-button"], [data-testid="stop-generating"], [data-testid="input-cancel-button"], [data-testid="cancel-button"]');
+  }
+  function flushChipsAndSubmit(s, unwrapOnly = null) {
+    if (!sendable(s) || bridge.owner || !s.draft.chips.length || s.draft.rescue) {
+      notify('请先核对草稿、引用和当前生成状态');
+      return;
+    }
+    const before = textOf(s.ed);
+    const originalChips = s.draft.chips.slice();
+    const chips = unwrapOnly ? [computeChipMeta(unwrapOnly.value)] : originalChips;
+    const text = joinDraft(before, chips.map(c => c.text).join('\n\n---\n\n'));
+    const MAX_POLL_FRAMES = 18, MAX_POLL_MS = 360;
+    const now = () => typeof performance === 'object' ? performance.now() : Date.now();
+    const op = action = {s, text, before, chips, start:now(), frames:0, cancelled:false};
+    bridge.owner = 'paste';
+    tail = pendingPaste = null;
+    // The operation owns the only copy that may be appended, even while Lexical commits.
+    s.draft.chips = unwrapOnly ? originalChips.filter(c => c !== unwrapOnly.chip) : [];
+    closePastePreview();
     renderPasteChips();
+    function valid() {
+      return action === op && bridge.owner === 'paste' && current(s);
+    }
+    function leave(message,restore) {
+      if (action !== op) return;
+      try {
+        if (!current(s)) {
+          if (!op.submitted) s.draft.resume = {before, text, chips};
+          return;
+        }
+        const value = textOf(s.ed);
+        if (value === text) {
+          // Expanded editor content is authoritative. A retry uses the native send button.
+          s.draft.rescue = null;
+        } else if (value === before && restore && !op.edited) {
+          s.draft.chips = originalChips;
+        } else {
+          // Never overwrite a newer draft. The recovery view cannot append text.
+          s.draft.rescue = {text, blocked:true};
+        }
+        renderPasteChips();
+        if (message) notify(message);
+      } finally { release(op); scheduleSync(); }
+    }
+    function expire() {
+      if (action !== op) return;
+      if (!valid()) return leave();
+      const value = textOf(s.ed);
+      if (value === text && unwrapOnly) return leave();
+      if (value === text) return leave('正文已展开保留，请核对后手动发送');
+      if (!op.cancelled && !op.edited && value !== before && value.startsWith(before) &&
+          text.startsWith(value) && !selected(s.ed) && !rich(s.ed) &&
+          (!document.activeElement || s.ed.contains(document.activeElement))) {
+        writing = true;
+        try { replace(s, before, false); } catch {} finally { writing = false; }
+      }
+      leave('未确认完整写入，已停止发送，请核对原稿', true);
+    }
+    function scheduleFrame() {
+      if (typeof requestAnimationFrame === 'function') op.frame = requestAnimationFrame(pollWriteback);
+      else op.timer = later(pollWriteback,16);
+    }
+    function pollWriteback() {
+      op.frame = null;
+      if (action !== op) return;
+      try {
+        if (!valid()) return leave();
+        if (now()-op.start >= MAX_POLL_MS) return expire();
+        ++op.frames;
+        const raw = textOf(s.ed);
+        const ready = raw === text && text.length > 0;
+        if (!sendable(s) || (document.activeElement && document.activeElement!==document.body &&
+            !s.ed.contains(document.activeElement) && !s.box.contains(document.activeElement))) op.cancelled=true;
+        if (ready && unwrapOnly) return leave();
+        if (ready && op.cancelled) return leave('已取消自动发送，正文保留在输入框中');
+        const matches=Array.from(s.box.querySelectorAll(SEND)).filter(b=>b.isConnected && !b.disabled &&
+          b.getAttribute('aria-disabled')!=='true' && b.getAttribute('aria-hidden')!=='true' && !b.hidden);
+        if (ready && matches.length===1 && !op.cancelled) {
+          const btn=matches[0];
+          const seen=new Set(Array.from(document.querySelectorAll(BUBBLE),b=>{
+            const id=messageId(b);
+            return id ? JSON.stringify([s.key,id]) : b;
+          }));
+          if (!valid() || now()-op.start >= MAX_POLL_MS || !sendable(s) ||
+              !btn.isConnected || !s.box.contains(btn) || btn.disabled ||
+              btn.getAttribute('aria-disabled')==='true' || textOf(s.ed)!==text) return expire();
+          s.draft.rescue={before,chips,text,submitted:true,seen};
+          op.submitted=true;
+          ownClick=btn;
+          try { btn.click(); } finally { release(op); scheduleSync(); }
+          return;
+        }
+        if (op.frames >= MAX_POLL_FRAMES) return expire();
+        scheduleFrame();
+      } catch { leave('未确认提交，请核对原稿'); }
+    }
+    // One dispatch only. Read the editor and the current button together after DOM commits.
+    writing = true;
+    ++editSeq;
+    try { replace(s,text.slice(before.length),true); }
+    catch { op.cancelled=true; }
+    finally { writing=false; }
+    if (action!==op) return;
+    if (typeof requestAnimationFrame === 'function') op.deadline=later(expire,MAX_POLL_MS);
+    scheduleFrame();
   }
-
-  function onDocKeyDownCapture(e) {
-    if (disposed || pastedChips.length === 0 || isInjectingPaste) return;
-    if (e.key !== 'Enter' || e.shiftKey || e.ctrlKey || e.altKey || e.metaKey || e.isComposing) return;
-    const editor = getComposerEditor();
-    if (!editor || !(e.target instanceof Node) || !editor.contains(e.target)) return;
+  function interruptWrite(e) {
+    if (!action || writing || action.submitted) return;
+    if (e.type==='keydown' && e.key==='Escape') {
+      action.cancelled=true;
+      return;
+    }
+    if (action.s.ed.contains(e.target)) {
+      action.cancelled=true;
+      action.edited=true;
+    }
+  }
+  function requestSend(e, s) {
+    if (bridge.owner === 'compact' || writing) return;
+    if (!s.draft.chips.length && !action && !s.draft.rescue?.blocked) return;
     e.preventDefault();
     e.stopPropagation();
-    flushChipsAndSubmit();
+    if (!action) flushChipsAndSubmit(s);
+  }
+  function onKey(e) {
+    if (e.key==='Escape' && action) interruptWrite(e);
+    if (e.key !== 'Enter' || e.shiftKey || e.ctrlKey || e.altKey || e.metaKey ||
+        e.isComposing || e.keyCode === 229 || composing || writing) return;
+    const s = syncSession();
+    if (s && s.ed.contains(e.target)) requestSend(e, s);
+  }
+  function onClick(e) {
+    const btn = e.target.closest?.(SEND);
+    if (!btn || btn === ownClick || writing) return;
+    const s = syncSession();
+    if (s && s.box.contains(btn)) requestSend(e, s);
+  }
+  function onMouse(e) {
+    if (e.button !== 0) return;
+    const s = syncSession();
+    const btn = s?.box.querySelector(SEND);
+    if (btn?.disabled && btn.contains(e.target)) requestSend(e, s);
   }
 
-  function onDocClickCapture(e) {
-    if (disposed || pastedChips.length === 0 || isInjectingPaste) return;
-    if (!(e.target instanceof Element)) return;
-    const btn = e.target.closest(
-      '[data-testid="send-button"], button[aria-label*="发送"], button[aria-label*="Send"]'
-    );
-    const box = getComposerBox();
-    if (!btn || !box || !box.contains(btn)) return;
-    e.preventDefault();
-    e.stopPropagation();
-    flushChipsAndSubmit();
+  function syncFoldButton() {
+    const s = syncSession();
+    if (!s || composing || writing || action) return;
+    const footer = findFooterRow(s.box);
+    const right = footer?.children[1];
+    if (!right) return;
+    let btn = right.querySelector('.ag-paste-fold-btn');
+    const text = textOf(s.ed);
+    if (rich(s.ed) || !text.trim() || !enough(text)) {
+      btn?.remove();
+      return;
+    }
+    if (!btn) {
+      btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'ag-paste-fold-btn';
+      btn.setAttribute(FOLD_BTN_ATTR, '1');
+      btn.setAttribute('data-ag-token-ui','1');
+      btn.textContent = '收为引用';
+      btn.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        foldEditorTextToChip(s);
+      });
+      right.insertBefore(btn, right.firstChild);
+    }
+    btn.title = tail?.s === s && tail.exact === text ? '折叠末尾连续粘贴的内容' : '将整个输入框收为引用';
   }
-
-  function onDocMouseDownCapture(e) {
-    if (disposed || pastedChips.length === 0 || isInjectingPaste || e.button !== 0) return;
-    const box = getComposerBox();
-    if (!box) return;
-    const btn = box.querySelector(
-      '[data-testid="send-button"], button[aria-label*="发送"], button[aria-label*="Send"]'
-    );
-    if (!btn || !btn.disabled) return;
-    const r = btn.getBoundingClientRect();
-    if (e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom) {
+  function onPaste(e) {
+    if (action && !writing) interruptWrite(e);
+    if (writing || e.defaultPrevented || !e.clipboardData || e.clipboardData.files?.length) return;
+    const s = syncSession();
+    if (!s || !s.ed.contains(e.target)) return;
+    pendingPaste = null;
+    if (composing || bridge.owner || rich(s.ed) || selected(s.ed) || s.draft.rescue) {
+      tail = null;
+      return;
+    }
+    const text = e.clipboardData.getData('text/plain').replace(/\r\n/g, '\n');
+    if (!text.trim()) return;
+    if (enough(text)) {
       e.preventDefault();
       e.stopPropagation();
-      flushChipsAndSubmit();
+      addChip(s, text);
+      return;
     }
+    const old = textOf(s.ed);
+    const before = tail?.s === s && tail.exact === old ? tail.before : old;
+    pendingPaste = {s, before, exact: old + text};
   }
-
-  function syncSentPasteBubbles() {
-    if (disposed) return;
-    const bubbles = document.querySelectorAll('[data-testid="user-message-bubble"]');
-    const records = loadSentPasteRecords();
-    for (let i = 0; i < bubbles.length; i++) {
-      const bubble = bubbles[i];
-      if (bubble.hasAttribute('data-ag-paste-rendered')) continue;
-      const content = bubble.querySelector('[data-testid="user-message-content"]');
-      if (!content) continue;
-      const rawText = String(content.innerText || content.textContent || '');
-      const rawNorm = normForMatch(rawText);
-      if (!rawNorm) continue;
-
-      const matched = matchSentPasteRecord(rawText, rawNorm, records);
-      if (!matched || !matched.chips || matched.chips.length === 0) continue;
-
-      bubble.setAttribute('data-ag-paste-rendered', '1');
-      content.setAttribute('data-ag-paste-src-hidden', '1');
-
-      const view = document.createElement('div');
-      view.className = 'ag-sent-paste-view';
-      view.setAttribute('data-ag-token-ui', '1');
-
-      for (let j = 0; j < matched.chips.length; j++) {
-        const chip = matched.chips[j];
-        const cardBtn = document.createElement('button');
-        cardBtn.type = 'button';
-        cardBtn.className = 'ag-sent-paste-card';
-        cardBtn.title = '点击查看完整引用文本';
-
-        const badge = document.createElement('span');
-        badge.className = 'ag-paste-chip-badge';
-        badge.textContent = '引用 ' + chip.lines + '行/' + chip.chars + '字';
-
-        const prev = document.createElement('span');
-        prev.className = 'ag-paste-chip-preview';
-        prev.textContent = chip.preview;
-
-        cardBtn.appendChild(badge);
-        cardBtn.appendChild(prev);
-        cardBtn.addEventListener('click', () => openPastePreview(chip, true));
-        view.appendChild(cardBtn);
-      }
-
-      if (matched.typedText) {
-        const typedEl = document.createElement('div');
-        typedEl.className = 'ag-sent-paste-typed';
-        typedEl.textContent = matched.typedText;
-        view.appendChild(typedEl);
-      }
-
-      bubble.insertBefore(view, content);
-    }
+  function onInput(e) {
+    if (writing) return;
+    if (action && !action.submitted && action.s.ed.contains(e.target) &&
+        (e.isComposing || textOf(action.s.ed)!==action.text)) interruptWrite(e);
+    const s = syncSession();
+    if (!s || !s.ed.contains(e.target)) return;
+    ++editSeq;
+    // 只跟踪原生编辑器已确认的连续追加，不以子串推断来源。撤销和任意编辑均使记录失效。
+    tail = e.inputType === 'insertFromPaste' && pendingPaste?.s === s &&
+      pendingPaste.exact === textOf(s.ed) ? pendingPaste : null;
+    pendingPaste = null;
+    if (e.isComposing || composing) return;
+    cancel(inputTimer);
+    inputTimer = later(syncFoldButton, 60);
   }
-
-  document.addEventListener('paste', onDocPaste, true);
-  document.addEventListener('keydown', onDocKeyDownCapture, true);
-  document.addEventListener('click', onDocClickCapture, true);
-  document.addEventListener('mousedown', onDocMouseDownCapture, true);
-  syncSentPasteBubbles();
-
+  function onComposition(e) {
+    interruptWrite(e);
+    const s = syncSession();
+    if (!s || !s.ed.contains(e.target)) return;
+    composing = e.type === 'compositionstart';
+    onInput(e);
+  }
   function scheduleSync() {
-    if (disposed || rafId) return;
-    rafId = requestAnimationFrame(() => {
-      rafId = 0;
-      if (!disposed) syncSentPasteBubbles();
-    });
+    if (disposed || syncTimer) return;
+    syncTimer = later(() => {
+      syncTimer = 0;
+      const s = syncSession();
+      if (s && (s.draft.chips.length || s.draft.rescue) && !s.box.querySelector('.ag-paste-chips-bar')) renderPasteChips();
+      syncFoldButton();
+      syncHistory();
+    }, 80);
   }
-
-  const observer = typeof MutationObserver === 'function'
-    ? new MutationObserver(scheduleSync)
-    : null;
-  if (observer && document.body) {
-    observer.observe(document.body, { childList: true, subtree: true });
+  function routeChanged() {
+    syncSession();
+    scheduleSync();
   }
-
-  function cleanupAll() {
+  const observer = new MutationObserver(changes => {
+    if (changes.some(m => {
+      const t = m.target.nodeType === 1 ? m.target : m.target.parentElement;
+      return !t?.closest('[contenteditable="true"],[data-lexical-editor="true"],textarea,input,.ag-paste-chips-bar,.ag-sent-paste-view,#ag-paste-preview-modal');
+    })) scheduleSync();
+  });
+  const hooks = {beforeinput:interruptWrite, keydown: onKey, click: onClick, mousedown: onMouse, paste: onPaste, input: onInput,
+    compositionstart: onComposition, compositionend: onComposition};
+  function cleanup() {
     if (disposed) return;
     disposed = true;
-    if (observer) observer.disconnect();
-    if (rafId) cancelAnimationFrame(rafId);
-    document.removeEventListener('paste', onDocPaste, true);
-    document.removeEventListener('keydown', onDocKeyDownCapture, true);
-    document.removeEventListener('click', onDocClickCapture, true);
-    document.removeEventListener('mousedown', onDocMouseDownCapture, true);
+    release(action);
+    observer.disconnect();
+    for (const id of timers) clearTimeout(id);
+    timers.clear();
+    for (const [event, fn] of Object.entries(hooks)) document.removeEventListener(event, fn, true);
+    window.navigation?.removeEventListener('currententrychange',routeChanged);
+    window.removeEventListener('popstate', routeChanged);
+    window.removeEventListener('hashchange', routeChanged);
     closePastePreview();
-    pastedChips.length = 0;
-    document.querySelectorAll('.ag-paste-chips-bar, .ag-sent-paste-view').forEach((el) => el.remove());
-    document.querySelectorAll('[data-ag-has-paste-chips]').forEach((el) => el.removeAttribute('data-ag-has-paste-chips'));
-    document.querySelectorAll('[data-ag-paste-rendered]').forEach((el) => el.removeAttribute('data-ag-paste-rendered'));
-    document.querySelectorAll('[data-ag-paste-src-hidden]').forEach((el) => el.removeAttribute('data-ag-paste-src-hidden'));
+    noticeEl?.remove();
+    active?.box.removeAttribute('data-ag-has-paste-chips');
+    active?.box.querySelector('.ag-paste-chips-bar')?.remove();
+    active?.box.querySelector('.ag-paste-fold-btn')?.remove();
+    for (const b of folds.keys()) unrender(b);
+    drafts.clear();
+    records.clear();
+    if (bridge.hasPendingPaste === hasPendingPaste) {
+      if (previousPending === undefined) delete bridge.hasPendingPaste;
+      else bridge.hasPendingPaste = previousPending;
+    }
+    if (window.__ag_paste_card_cleanup === cleanup) delete window.__ag_paste_card_cleanup;
   }
-
-  window.__ag_paste_card_cleanup = cleanupAll;
-  if (typeof ctx !== 'undefined' && ctx && typeof ctx.onCleanup === 'function') {
-    ctx.onCleanup(cleanupAll);
-  }
+  window.__ag_paste_card_cleanup = cleanup;
+  bridge.hasPendingPaste = hasPendingPaste;
+  if (typeof ctx !== 'undefined' && ctx && typeof ctx.onCleanup === 'function') ctx.onCleanup(cleanup);
+  for (const [event, fn] of Object.entries(hooks)) document.addEventListener(event, fn, true);
+  window.navigation?.addEventListener('currententrychange',routeChanged);
+  window.addEventListener('popstate', routeChanged);
+  window.addEventListener('hashchange', routeChanged);
+  observer.observe(document.body || document.documentElement, {subtree: true, childList: true});
+  syncFoldButton();
 })();
+
+    })(scoped);
+    fn=window[cleanup];
+    if(typeof fn!=='function')throw Error('Plugin failed to mount: '+id);
+    window[cleanup]=dispose;
+    if(owner==='theme')host.onCleanup(dispose);
+  }catch(e){dispose();throw e}
+})(typeof ctx==='object'&&ctx?ctx:null);
