@@ -1,7 +1,7 @@
 {
   "name": "agy-paste-card",
   "displayName": "长文本折叠 · Paste Card",
-  "version": "2.2.0",
+  "version": "2.2.1",
   "description": "粘贴满 500 字或 10 行时收为引用，也可手动收起。按 Enter 或点击发送后校验正文。若无法自动提交且正文已展开，请核对输入框后直接重试，无需再次粘贴。未发内容仅在当前窗口保留",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [

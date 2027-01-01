@@ -258,8 +258,41 @@
     s.draft.chips.push({id: ++pasteSeq, ...computeChipMeta(text)});
     renderPasteChips();
   }
+  function normForMatch(str) {
+    return String(str || '')
+      .replace(/\r\n?/g, '\n')
+      .replace(/[\u200B-\u200D\uFEFF]/g, '')
+      .replace(/\u00A0/g, ' ')
+      .trim();
+  }
+  function matchesExpected(actual, expected) {
+    if (actual === expected) return true;
+    const ne = normForMatch(expected);
+    return ne.length > 0 && normForMatch(actual) === ne;
+  }
   function foldEditorTextToChip(s) {
     if (!current(s) || composing || bridge.owner || rich(s.ed) || s.draft.rescue?.blocked) return;
+    const sel = typeof window.getSelection === 'function' ? window.getSelection() : null;
+    if (sel && sel.rangeCount > 0 && !sel.isCollapsed) {
+      const range = sel.getRangeAt(0);
+      if (s.ed.contains(range.commonAncestorContainer)) {
+        const picked = String(sel.toString() || '');
+        if (picked.trim()) {
+          writing = true;
+          let removed = false;
+          try {
+            s.ed.focus();
+            removed = typeof document.execCommand === 'function' && document.execCommand('delete', false);
+          } catch {} finally { writing = false; }
+          if (removed) {
+            tail = null;
+            addChip(s, picked);
+            syncFoldButton();
+            return;
+          }
+        }
+      }
+    }
     const text = textOf(s.ed);
     if (!text.trim() || !enough(text)) return;
     const before = tail?.s === s && tail.exact === text ? tail.before : '';
@@ -625,7 +658,7 @@
     const originalChips = s.draft.chips.slice();
     const chips = unwrapOnly ? [computeChipMeta(unwrapOnly.value)] : originalChips;
     const text = joinDraft(before, chips.map(c => c.text).join('\n\n---\n\n'));
-    const MAX_POLL_FRAMES = 18, MAX_POLL_MS = 360;
+    const MAX_POLL_FRAMES = 36, MAX_POLL_MS = 1200;
     const now = () => typeof performance === 'object' ? performance.now() : Date.now();
     const op = action = {s, text, before, chips, start:now(), frames:0, cancelled:false};
     bridge.owner = 'paste';
@@ -645,7 +678,7 @@
           return;
         }
         const value = textOf(s.ed);
-        if (value === text) {
+        if (matchesExpected(value, text)) {
           // Expanded editor content is authoritative. A retry uses the native send button.
           s.draft.rescue = null;
         } else if (value === before && restore && !op.edited) {
@@ -662,8 +695,8 @@
       if (action !== op) return;
       if (!valid()) return leave();
       const value = textOf(s.ed);
-      if (value === text && unwrapOnly) return leave();
-      if (value === text) return leave('正文已展开保留，请核对后手动发送');
+      if (matchesExpected(value, text) && unwrapOnly) return leave();
+      if (matchesExpected(value, text)) return leave('正文已展开保留，请核对后手动发送');
       if (!op.cancelled && !op.edited && value !== before && value.startsWith(before) &&
           text.startsWith(value) && !selected(s.ed) && !rich(s.ed) &&
           (!document.activeElement || s.ed.contains(document.activeElement))) {
@@ -684,7 +717,7 @@
         if (now()-op.start >= MAX_POLL_MS) return expire();
         ++op.frames;
         const raw = textOf(s.ed);
-        const ready = raw === text && text.length > 0;
+        const ready = matchesExpected(raw, text) && text.length > 0;
         if (!sendable(s) || (document.activeElement && document.activeElement!==document.body &&
             !s.ed.contains(document.activeElement) && !s.box.contains(document.activeElement))) op.cancelled=true;
         if (ready && unwrapOnly) return leave();
@@ -699,7 +732,7 @@
           }));
           if (!valid() || now()-op.start >= MAX_POLL_MS || !sendable(s) ||
               !btn.isConnected || !s.box.contains(btn) || btn.disabled ||
-              btn.getAttribute('aria-disabled')==='true' || textOf(s.ed)!==text) return expire();
+              btn.getAttribute('aria-disabled')==='true' || !matchesExpected(textOf(s.ed), text)) return expire();
           s.draft.rescue={before,chips,text,submitted:true,seen};
           op.submitted=true;
           ownClick=btn;
@@ -738,10 +771,12 @@
     e.stopPropagation();
     if (!action) flushChipsAndSubmit(s);
   }
+  let lastCompositionEndAt = 0;
   function onKey(e) {
     if (e.key==='Escape' && action) interruptWrite(e);
     if (e.key !== 'Enter' || e.shiftKey || e.ctrlKey || e.altKey || e.metaKey ||
-        e.isComposing || e.keyCode === 229 || composing || writing) return;
+        e.isComposing || e.keyCode === 229 || composing || writing ||
+        Date.now() - lastCompositionEndAt < 120) return;
     const s = syncSession();
     if (s && s.ed.contains(e.target)) requestSend(e, s);
   }
@@ -811,7 +846,7 @@
   function onInput(e) {
     if (writing) return;
     if (action && !action.submitted && action.s.ed.contains(e.target) &&
-        (e.isComposing || textOf(action.s.ed)!==action.text)) interruptWrite(e);
+        (e.isComposing || !matchesExpected(textOf(action.s.ed), action.text))) interruptWrite(e);
     const s = syncSession();
     if (!s || !s.ed.contains(e.target)) return;
     ++editSeq;
@@ -828,6 +863,7 @@
     const s = syncSession();
     if (!s || !s.ed.contains(e.target)) return;
     composing = e.type === 'compositionstart';
+    if (e.type === 'compositionend') lastCompositionEndAt = Date.now();
     onInput(e);
   }
   function scheduleSync() {
