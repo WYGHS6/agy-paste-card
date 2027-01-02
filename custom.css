@@ -77,6 +77,8 @@
 }
 
 [data-ag-has-paste-chips="1"] [data-testid="send-button"],
+[data-ag-has-paste-chips="1"] [data-testid="input-send-button"],
+[data-ag-has-paste-chips="1"] .agy-send-button,
 [data-ag-has-paste-chips="1"] button[aria-label*="发送"],
 [data-ag-has-paste-chips="1"] button[aria-label*="Send"] {
   pointer-events: auto !important;
@@ -250,7 +252,7 @@ html body #ag-paste-preview-modal textarea.ag-paste-modal-editor {
 }
 
 .ag-paste-fold-btn {
-  order: 2 !important;
+  order: 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;

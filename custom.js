@@ -2,7 +2,7 @@
   'use strict';
   const {id,version,cleanup,style}={
   "id": "agy-paste-card",
-  "version": "2.2.0",
+  "version": "2.2.1",
   "cleanup": "__ag_paste_card_cleanup",
   "style": "ag-paste-card-style"
 };
@@ -38,7 +38,7 @@
   try{
     ((ctx)=>{
 /**
- * AGY 长文本折叠 2.2.0
+ * AGY 长文本折叠 2.2.1
  * 仅用当前窗口内存。非空选区走原生粘贴。手动折叠优先处理已确认的连续尾部粘贴。
  */
 ;(function () {
@@ -50,7 +50,7 @@
   const PASTE_LINE_THRESHOLD = 10;
   const PASTE_MODAL_ID = 'ag-paste-preview-modal';
   const FOLD_BTN_ATTR = 'data-ag-paste-fold-btn';
-  const SEND = '[data-testid="send-button"],[data-testid="input-send-button"],button[aria-label="发送"],button[aria-label="Send"]';
+  const SEND = 'button[data-testid="send-button"],button[data-testid="input-send-button"],button.agy-send-button,button[aria-label*="发送"],button[aria-label*="Send"]';
   const BUBBLE = '[data-testid="user-message-bubble"]';
   const drafts = new Map();
   const folds = new Map();
@@ -119,8 +119,21 @@
     return { text, lines, chars, preview };
   }
 
+  function isSubpaneBox(el) {
+    return !!(el && el.closest && el.closest(
+      '[data-testid="side-question-tab-content"],[data-testid="side-question-tab-composer"],[data-side-panel-composer],[data-media-drop-scope="subpane"],[data-testid="aux-pane-floating-composer"],[data-testid="aux-pane-floating-composer-host"]'
+    ));
+  }
   function getComposerBox() {
-    return document.querySelector('[id="antigravity.agentSidePanelInputBox"]');
+    const boxes = document.querySelectorAll('[id="antigravity.agentSidePanelInputBox"]');
+    let firstMain = null;
+    for (const b of boxes) {
+      if (isSubpaneBox(b)) continue;
+      if (!firstMain) firstMain = b;
+      const r = b.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0) return b;
+    }
+    return firstMain || boxes[0] || null;
   }
 
   function getComposerCard(box) {
@@ -137,7 +150,10 @@
 
 
   function route(box) {
-    return JSON.stringify([location.pathname, location.search, location.hash, box?.getAttribute('data-conversation-id')]);
+    const sp = new URLSearchParams(location.search || '');
+    const focusId = sp.get('focused') || sp.get('cascadeId') || '';
+    const domCid = box?.getAttribute('data-conversation-id') || box?.closest?.('[data-cascade-id]')?.getAttribute('data-cascade-id') || '';
+    return JSON.stringify([location.pathname, focusId, domCid]);
   }
   function current(s) {
     return !disposed && !!s && active === s && s.key === route(s.box) &&
@@ -178,7 +194,7 @@
   }
   function hasPendingPaste() {
     const s = syncSession();
-    return !!(s && (s.draft.chips.length || s.draft.rescue));
+    return !!(s && (s.draft.chips.length || s.draft.rescue?.blocked));
   }
   function textOf(ed) {
     const raw = ed.tagName === 'TEXTAREA' ? ed.value : ed.innerText ?? ed.textContent;
@@ -238,7 +254,7 @@
     tail = pendingPaste = null;
     try {
       try { replace(s, append ? expected.slice(before.length) : expected, append); } catch {}
-      if (current(s) && textOf(s.ed) === expected) return true;
+      if (current(s) && matchesExpected(textOf(s.ed), expected)) return true;
       if (current(s) && textOf(s.ed) !== before) {
         try { replace(s, before, false); } catch {}
       }
@@ -298,6 +314,35 @@
     const before = tail?.s === s && tail.exact === text ? tail.before : '';
     const clip = text.slice(before.length);
     if (!clip.trim()) return;
+    if (before && s.ed.hasAttribute('data-lexical-editor')) {
+      // Lexical paste commits asynchronously: verify on next frame before deciding
+      writing = true;
+      ++editSeq;
+      tail = pendingPaste = null;
+      try { replace(s, before, false); } catch {} finally { writing = false; }
+      const snapSeq = editSeq;
+      const checkFold = (attempt = 0) => {
+        if (!current(s) || editSeq !== snapSeq) return;
+        const curText = textOf(s.ed);
+        if (matchesExpected(curText, before)) {
+          addChip(s, clip);
+          syncFoldButton();
+          return;
+        }
+        if (attempt < 6) {
+          if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => checkFold(attempt + 1));
+          else later(() => checkFold(attempt + 1), 16);
+          return;
+        }
+        if (!matchesExpected(curText, text)) {
+          s.draft.rescue = { text, blocked: true };
+          renderPasteChips();
+        }
+        notify('写入未完成，已停止操作。请核对草稿和引用');
+      };
+      checkFold(0);
+      return;
+    }
     if (write(s, text, before, false)) addChip(s, clip);
     syncFoldButton();
   }
@@ -615,7 +660,12 @@
           view.content.textContent !== view.sourceText) unrender(b);
     }
     const rescue = s.draft.rescue;
-    if (!rescue?.submitted && !records.size) return;
+    if (rescue?.submitted && rescue.at && Date.now() - rescue.at > 8000) {
+      s.draft.rescue = null;
+      renderPasteChips();
+    }
+    const activeRescue = s.draft.rescue;
+    if (!activeRescue?.submitted && !records.size) return;
     for (const b of document.querySelectorAll(BUBBLE)) {
       if (folds.has(b)) continue;
       const content = b.querySelector('[data-testid="user-message-content"]');
@@ -623,15 +673,15 @@
       const id = messageId(b);
       const token = id ? JSON.stringify([s.key, id]) : b;
       let rec = records.get(token);
-      if (rescue?.submitted && s.draft.rescue === rescue && !rescue.seen.has(token) &&
-          bubbleText(content) === rescue.text) {
-        rec = {key: s.key, id, text: rescue.text, chips: rescue.chips, before: rescue.before};
+      if (activeRescue?.submitted && s.draft.rescue === activeRescue && !activeRescue.seen.has(token) &&
+          matchesExpected(bubbleText(content), activeRescue.text)) {
+        rec = {key: s.key, id, text: activeRescue.text, chips: activeRescue.chips, before: activeRescue.before};
         records.set(token, rec);
         if (records.size > 40) records.delete(records.keys().next().value);
         s.draft.rescue = null;
         renderPasteChips();
       }
-      if (!rec || rec.key !== s.key || bubbleText(content) !== rec.text) continue;
+      if (!rec || rec.key !== s.key || !matchesExpected(bubbleText(content), rec.text)) continue;
       renderSent(b, content, rec);
       folds.get(b).sourceText = content.textContent;
     }
@@ -650,7 +700,8 @@
       !s.box.querySelector('[data-testid="stop-button"], [data-testid="stop-generating"], [data-testid="input-cancel-button"], [data-testid="cancel-button"]');
   }
   function flushChipsAndSubmit(s, unwrapOnly = null) {
-    if (!sendable(s) || bridge.owner || !s.draft.chips.length || s.draft.rescue) {
+    const canProceed = unwrapOnly ? (current(s) && !composing) : sendable(s);
+    if (!canProceed || bridge.owner || !s.draft.chips.length || s.draft.rescue?.blocked) {
       notify('请先核对草稿、引用和当前生成状态');
       return;
     }
@@ -696,7 +747,28 @@
       if (!valid()) return leave();
       const value = textOf(s.ed);
       if (matchesExpected(value, text) && unwrapOnly) return leave();
-      if (matchesExpected(value, text)) return leave('正文已展开保留，请核对后手动发送');
+      if (matchesExpected(value, text)) {
+        const seen = new Set(Array.from(document.querySelectorAll(BUBBLE), b => {
+          const id = messageId(b);
+          return id ? JSON.stringify([s.key, id]) : b;
+        }));
+        s.draft.rescue = { before, chips, text, submitted: true, seen, at: Date.now() };
+        op.submitted = true;
+        try {
+          s.ed.focus();
+          s.ed.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true }));
+        } catch {}
+        later(() => {
+          if (current(s) && matchesExpected(textOf(s.ed), text)) {
+            s.draft.rescue = null;
+            renderPasteChips();
+            notify('正文已展开保留，请核对后手动发送');
+          }
+        }, 160);
+        release(op);
+        scheduleSync();
+        return;
+      }
       if (!op.cancelled && !op.edited && value !== before && value.startsWith(before) &&
           text.startsWith(value) && !selected(s.ed) && !rich(s.ed) &&
           (!document.activeElement || s.ed.contains(document.activeElement))) {
@@ -733,7 +805,7 @@
           if (!valid() || now()-op.start >= MAX_POLL_MS || !sendable(s) ||
               !btn.isConnected || !s.box.contains(btn) || btn.disabled ||
               btn.getAttribute('aria-disabled')==='true' || !matchesExpected(textOf(s.ed), text)) return expire();
-          s.draft.rescue={before,chips,text,submitted:true,seen};
+          s.draft.rescue={before,chips,text,submitted:true,seen,at:Date.now()};
           op.submitted=true;
           ownClick=btn;
           try { btn.click(); } finally { release(op); scheduleSync(); }
@@ -777,6 +849,7 @@
     if (e.key !== 'Enter' || e.shiftKey || e.ctrlKey || e.altKey || e.metaKey ||
         e.isComposing || e.keyCode === 229 || composing || writing ||
         Date.now() - lastCompositionEndAt < 120) return;
+    if (document.querySelector('[data-mention-menu], #typeahead-menu, [role="listbox"]')) return;
     const s = syncSession();
     if (s && s.ed.contains(e.target)) requestSend(e, s);
   }
@@ -812,6 +885,9 @@
       btn.setAttribute(FOLD_BTN_ATTR, '1');
       btn.setAttribute('data-ag-token-ui','1');
       btn.textContent = '收为引用';
+      btn.addEventListener('mousedown', (e) => {
+        e.preventDefault();
+      });
       btn.addEventListener('click', (e) => {
         e.preventDefault();
         e.stopPropagation();
@@ -827,7 +903,7 @@
     const s = syncSession();
     if (!s || !s.ed.contains(e.target)) return;
     pendingPaste = null;
-    if (composing || bridge.owner || rich(s.ed) || selected(s.ed) || s.draft.rescue) {
+    if (composing || bridge.owner || rich(s.ed) || selected(s.ed) || s.draft.rescue?.blocked) {
       tail = null;
       return;
     }

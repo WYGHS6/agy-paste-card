@@ -1,6 +1,6 @@
 # agy-paste-card
 
-Antigravity 输入框**长文本粘贴自动折叠为引用卡片**扩展（`v2.2.0` 独立插件版，零依赖汉化补丁，同时兼容 `chuanban-antigravity-theme-patch` `v6.5.2` 及以下版本的 `user/` 挂载与自动互让）。懒得手动折腾的话，也可以直接把本仓库链接丢给你的 AI Agent 一键代装。
+Antigravity 输入框**长文本粘贴自动折叠为引用卡片**扩展（`v2.2.1` 独立插件版，零依赖汉化补丁，同时兼容 `chuanban-antigravity-theme-patch` `v6.5.2` 及以下版本的 `user/` 挂载与自动互让）。懒得手动折腾的话，也可以直接把本仓库链接丢给你的 AI Agent 一键代装。
 
 ## 功能特性
 
@@ -30,7 +30,7 @@ Antigravity 输入框**长文本粘贴自动折叠为引用卡片**扩展（`v2.
    - Windows：`%USERPROFILE%\.gemini\config\plugins\agy-paste-card\`
    - macOS / Linux：`~/.gemini/config/plugins/agy-paste-card/`
 3. **备份已有目录（如有）**：若目标目录已存在且有文件，先完整备份到同级或 `backups\` 目录，严禁无备份覆盖用户自定义修改
-4. **下载并落盘**：从本仓库最新 Release 下载 `AGY长文本折叠-v2.2.0.zip`（或拉取仓库文件），解压到上述目标目录，确保目录根下直接包含 `plugin.json`、`mcp_config.json`、`custom.js`、`custom.css`、`assets/`、`server/`；若存在 `SHA256.json`，逐项核对文件哈希
+4. **下载并落盘**：从本仓库最新 Release 下载 `AGY长文本折叠-v2.2.1.zip`（或拉取仓库文件），解压到上述目标目录，确保目录根下直接包含 `plugin.json`、`mcp_config.json`、`custom.js`、`custom.css`、`assets/`、`server/`；若存在 `SHA256.json`，逐项核对文件哈希
 5. **避免重复挂载**：
    - 本插件自带 `theme-patch` 检测与互让机制，若用户已通过 `theme-patch/user/` 挂载同一插件，请勿重复写入两份
    - 可与 `agy-compact-button`、`agy-search-jump`、`agy-selection-translate` 共存，无需卸载它们
@@ -43,7 +43,7 @@ Antigravity 输入框**长文本粘贴自动折叠为引用卡片**扩展（`v2.
 ### 方式一：独立 Antigravity 插件安装（推荐，零依赖汉化补丁）
 
 1. 确保本机已安装 `Node.js 22+`，且 Antigravity 启动已开启调试端口（如 `--remote-debugging-port=9222` 或已生成 `DevToolsActivePort`）
-2. 下载本仓库根目录或 Release 中的 `AGY长文本折叠-v2.2.0.zip`，完整解压至：
+2. 下载本仓库根目录或 Release 中的 `AGY长文本折叠-v2.2.1.zip`，完整解压至：
    - `%USERPROFILE%\.gemini\config\plugins\agy-paste-card\`
 3. 在 Antigravity 插件管理中启用 `agy-paste-card`（或重启 Antigravity），MCP 守护进程会自动每 2 秒检查并注入脚本与样式
 
